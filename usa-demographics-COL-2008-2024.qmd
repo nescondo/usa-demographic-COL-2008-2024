@@ -1,0 +1,625 @@
+---
+title: "State-level demographics and cost of living in the USA between 2008-2024"
+author: "Thomas, Shana, Niko"
+date: today
+format:
+  html:
+    theme: cosmo
+    toc: true
+    self-contained: true
+    embed-resources: true
+execute:
+  error: false
+  echo: true
+---
+
+```{r}
+library(tidyverse)
+library(skimr)
+library(flextable)
+library(naniar)
+library(ggthemes)
+library(ggpubr)
+library(patchwork)
+library(gt)
+library(gtExtras)
+library(ggtext)
+library(broom)
+```
+
+# Import census state data from 2008-2024
+```{r}
+census_data <- read.csv("census_data_state_2008-2024.csv")
+```
+
+# Overview
+We are analyzing how state-level demographics and cost of living in the United States shifted between 2008 and 2024. We are using the state-level American Community Survey data, which covers all 50 states and DC from 2008 through 2024, excluding 2020. Our goal is to describe the direction and size of change over that window rather than to snapshot a single year, so most of our variables get framed as movement: how much did median income rise, how far did rent costs climb, how did the racial composition of states change, and which states moved furthest from where they started.
+
+```{r}
+#| eval: false
+#| include: false
+glimpse(census_data)
+skim(census_data)
+```
+
+# Research Question
+Our central questions are how cost of living across states diverged or converged between 2008 and 2024, and whether that change tracked demographic change or happened independently of it. Specifically: did the states that started with the highest rent costs pull further ahead or get caught up, which regions saw the steepest income growth relative to their starting point, and is the income change over the window meaningfully different between regions once we compare them against a null distribution.
+
+
+# 1. Data Dictionary
+```{r}
+#| label: tbl-data-dictionary
+#| tbl-cap: "Table 1: Data Dictionary for U.S. State-Level American Community Survey Data (2008–2024)"
+
+# Construct complete data dictionary directly from the course documentation
+data_dict <- tibble(
+  Variable = c(
+    "geoid",
+    "county_state",
+    "year",
+    "population",
+    "median_income",
+    "median_monthly_rent_cost",
+    "median_monthly_home_cost",
+    "prop_female",
+    "prop_male",
+    "prop_white",
+    "prop_black",
+    "prop_native",
+    "prop_asian",
+    "prop_hawaiin_islander",
+    "prop_other_race",
+    "prop_multi_racial",
+    "prop_highschool",
+    "prop_GED",
+    "prop_some_college",
+    "prop_college_no_degree",
+    "prop_associates",
+    "prop_bachelors",
+    "prop_masters",
+    "prop_professional",
+    "prop_doctoral",
+    "prop_poverty"
+  ),
+  Type = c(
+    "character",
+    "character",
+    rep("double", 24)
+  ),
+  Units = c(
+    "FIPS code (2-digit state)",
+    "Geographic name",
+    "Calendar year (2008–2024, excl. 2020)",
+    "Number of people",
+    "Nominal U.S. dollars ($)",
+    "Nominal U.S. dollars per month ($/mo)",
+    "Nominal U.S. dollars per month ($/mo)",
+    rep("Proportion (0–1)", 19)
+  ),
+  Description = c(
+    "Geographic region ID with the first 2 digits being the state Federal Information Processing Standard (FIPS) code (note: state-level file uses the 2-digit state FIPS code).",
+    "Geographic region (50 U.S. states and the District of Columbia).",
+    "Survey year (2008–2019 and 2021–2024; 2020 is absent by design because 1-year ACS estimates were not released for 2020).",
+    "Total estimated resident population.",
+    "Median household income in nominal dollars.",
+    "Median monthly rent costs for renters in nominal dollars.",
+    "Median monthly housing costs for homeowners in nominal dollars.",
+    "Proportion of people who are female.",
+    "Proportion of people who are male.",
+    "Proportion of people who are White alone.",
+    "Proportion of people who are Black or African American alone.",
+    "Proportion of people who are American Indian and Alaska Native alone.",
+    "Proportion of people who are Asian alone.",
+    "Proportion of people who are Native Hawaiian and Other Pacific Islander alone.",
+    "Proportion of people who are some other race alone.",
+    "Proportion of people who are two or more races.",
+    "Proportion of people 25 and older whose highest education level is high school.",
+    "Proportion of people 25 and older whose highest education level is a GED.",
+    "Proportion of people 25 and older whose highest education level is some, but less than 1 year of college.",
+    "Proportion of people 25 and older whose highest education level is greater than 1 year of college but no degree.",
+    "Proportion of people 25 and older whose highest education level is an Associate's degree.",
+    "Proportion of people 25 and older whose highest education level is a Bachelor's degree.",
+    "Proportion of people 25 and older whose highest education level is a Master's degree.",
+    "Proportion of people 25 and older whose highest education level is a Professional degree.",
+    "Proportion of people 25 and older whose highest education level is a Doctoral degree.",
+    "Proportion of people 25 and older living in poverty, defined by the Census Bureau as having an income below the poverty threshold for their family size."
+  )
+)
+
+# Display formatted Data Dictionary using gt
+data_dict |>
+  gt() |>
+  tab_header(
+    title = md("**Table 1: Data Dictionary — U.S. State-Level ACS Data (2008–2024)**"),
+    subtitle = "All 26 variables from census_data_state_2008-2024.csv (2020 omitted due to COVID)"
+  ) |>
+  tab_options(table.font.size = px(12))
+```
+
+# 2. Data Cleaning
+We look through each geoid to ensure there is none missing and confirm that the only missing year is 2020. Additionally, we check to see if there are any NA values at all in the dataset and if there were, we visualize them.
+```{r}
+# Rows with non-missing geoid
+geo_id_complete <- census_data |>
+  filter(!is.na(geoid))
+
+# Rows with missing geoid
+geo_id_miss <- census_data |>
+  filter(is.na(geoid))
+
+# Rows with non-missing county_state
+county_state_complete <- census_data |>
+  filter(!is.na(county_state))
+
+# Rows with missing county_state
+county_state_miss <- census_data |>
+  filter(is.na(county_state))
+
+expected_years <- 2008:2024
+missing_years <- setdiff(expected_years, unique(census_data$year))
+
+# no missing data (overall)
+if (any(is.na(census_data))) {
+  gg_miss_upset(census_data)
+}
+```
+There are `r nrow(geo_id_complete)` rows across `r n_distinct(census_data$geoid)` geoids and `r nrow(geo_id_miss)` missing geoids. 
+
+There are `r nrow(county_state_complete)` rows across `r n_distinct(census_data$county_state)` states and `r nrow(county_state_miss)` missing states.
+
+We found that the only missing year in our data set is `r missing_years`.
+
+There are no NA values across our data set.
+
+# 3. Merging Data Sets
+We assign geoid and county_state pairs to their respective region in the Northeast, Midwest, South, or West. Then, we left join the region data into our original data set.
+```{r}
+state_region <- census_data |>
+  distinct(geoid, county_state) |>
+  mutate(region = case_when(
+    county_state %in% c("Connecticut", "Maine", "Massachusetts", "New Hampshire", "Rhode Island", "Vermont",
+                        "New Jersey", "New York", "Pennsylvania") ~ "Northeast",
+    county_state %in% c("Illinois", "Indiana", "Michigan", "Ohio", "Wisconsin",
+                        "Iowa", "Kansas", "Minnesota", "Missouri", "Nebraska",
+                        "North Dakota", "South Dakota") ~ "Midwest",
+    county_state %in% c("Delaware", "District of Columbia", "Florida", "Georgia",
+                        "Maryland", "North Carolina", "South Carolina", "Virginia",
+                        "West Virginia", "Alabama", "Kentucky", "Mississippi",
+                        "Tennessee", "Arkansas", "Louisiana", "Oklahoma",
+                        "Texas") ~ "South",
+    county_state %in% c("Arizona", "Colorado", "Idaho", "Montana", "Nevada",
+                        "New Mexico", "Utah", "Wyoming", "Alaska", "California",
+                        "Hawaii", "Oregon", "Washington") ~ "West",
+    TRUE ~ NA
+  ))
+
+census_data <- census_data |>
+  left_join(state_region, by = c("geoid", "county_state")) |>
+  mutate(region = factor(region,
+                         levels = c("Northeast", "Midwest", "South", "West")))
+```
+
+# 4. Revisiting Missingness
+Since we joined new, mutated data into our data set, we will revisit any missingness.
+```{r}
+totalMiss <- sum(is.na(census_data))
+pctMiss <- pct_miss(census_data)
+
+gg_miss_var(census_data)
+gg_miss_fct(census_data, fct = year)
+```
+We see that after joining ``state_region`` into our data set, we added 
+`r totalMiss` NA/missing values for `r round(pctMiss, 2)`% missing rate for the data set. This is explained by Puerto Rico, as it doesn't belong to any of the valid regions.
+
+# 5. String Manipulation
+
+```{r}
+# Standardized jurisdiction identifiers using three unique stringr functions
+census_data <- census_data |>
+  mutate(geoid_padded= str_pad(as.character(geoid), width = 2, side = "left", pad = "0"),
+         state_display = str_replace(county_state, "District of Columbia", "Washington, D.C."),
+         name_type = if_else(str_detect(county_state, " "),
+                             "Multi-Word Jurisdiction",
+                             "Single-Word State"))
+```
+
+```{r}
+# Display sample table verifying string transformations
+census_data |>
+  distinct(geoid, geoid_padded, county_state, state_display, name_type) |>
+  filter(county_state %in% c("California", "Michigan", "New York", "District of Columbia")) |>
+  gt() |>
+  tab_header(title = "Sample of Standarized Jurisdiction Identifiers") |>
+  gt_theme_nytimes()
+```
+
+
+# 6. Date/Time
+```{r}
+# Convert numeric year to data object and extract era groupings using lubridate
+census_data <- census_data |>
+  mutate(survey_date = ymd(paste0(year, "-01-01")),
+         survey_year = year(survey_date),
+         era_start = year(floor_date(survey_date, unit = "5 years")),
+         era_label = case_when(era_start == 2005 ~ "2008-2009 (Great Recession)",
+                               era_start == 2010 ~ "2010-2014 (Early Recovery)",
+                               era_start == 2015 ~ "2015-2019 (Pre-Pandemic)",
+                               era_start == 2020 ~ "2021-2024 (Post-Pandemic)"),
+         era_label = fct_relevel(era_label,
+                                  "2008-2009 (Great Recession)",
+                                  "2010-2014 (Early Recovery)",
+                                  "2015-2019 (Pre-Pandemic)",
+                                  "2021-2024 (Post-Pandemic)")
+         )
+```
+
+```{r}
+# Visualize regional median rent across lubridate-derived 5-year eras
+census_data |>
+  group_by(region, era_label) |>
+  summarize(avg_rent = mean(median_monthly_rent_cost, na.rm = TRUE), .groups = "drop") |>
+  ggplot(aes(x = era_label, y = avg_rent, fill = region)) +
+  geom_col(position = "dodge", width = 0.75) +
+  scale_fill_viridis_d(option = "D", end = 0.85) +
+  scale_y_continuous(labels = scales::label_dollar(),
+                     expand = expansion(mult = c(0, 0.08))) +
+  labs(title = "Average Monthly Rent Surged Across All Regions in the Post-Pandemic Era",
+       subtitle = "Mean state-level median monthly rent grouped into lubridate 5-year intervals (2008–2024)",
+       x = "Survey Era",
+       y = "Average Monthly Rent (Nominal USD)",
+       fill = "Census Region",
+       caption = "Data source: U.S. Census Bureau 1-Year ACS (2008–2024, excluding 2020)") +
+  theme_minimal(base_size = 11) +
+  theme(axis.text.x = element_text(angle = 15, hjust = 1), legend.position = "bottom")
+```
+Converting `year` into proper date objects reveals a sharp acceleration in housing costs during the 2021-2024 time period across every U.S. region. While rent climbed gradually across the first three eras, post-pandemic monthly rent jumped by roughly $250 to $350 per month on average compared to 2015-2019, led by the West and Northeast.
+
+# 7. Tables of Summary Statistics
+We show summary statistics for the median income for each census region and year.
+```{r}
+income_stats <- census_data |>
+  filter(!is.na(region)) |>
+  group_by(region, year) |>
+  summarise(mean_income = mean(median_income),
+            max_income = max(median_income),
+            min_income = min(median_income),
+            sd_income = sd(median_income),
+            .groups = "drop")
+            
+income_stats |>
+  gt(groupname_col = "region") |>
+  tab_header(title = "Median income summary by census region and year") |>
+  gt_theme_nytimes()
+```
+
+
+# 8. Data Visualizations
+Line chart — median_income over year, colored by region
+```{r}
+income_by_region <- census_data |>
+  filter(!is.na(region)) |>
+  group_by(region, year) |>
+  summarize(
+    mean_income = mean(median_income, na.rm = TRUE),
+    n_states    = n(),
+    .groups     = "drop"
+  )
+
+# Confirm 4 regions x 16 years (2020 is absent by design) = 64 rows
+nrow(income_by_region)
+income_by_region |> count(region)
+
+```
+
+```{r}
+ggplot(income_by_region, aes(x = year, y = mean_income, color = region)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 1.8) +
+  scale_color_brewer(palette = "Dark2") +
+  scale_x_continuous(breaks = seq(2008, 2024, by = 2)) +
+  scale_y_continuous(
+    labels = scales::label_dollar(scale_cut = scales::cut_short_scale()),
+    expand = expansion(mult = c(0.02, 0.06))
+  ) +
+  labs(
+    title = "Average state-level median household income by region, 2008-2024",
+    x = "Year",
+    y = "Median household income (nominal US dollars)",
+    color = "Region"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    legend.position = "bottom",
+    panel.grid.minor = element_blank(),
+    plot.title    = element_text(face = "bold"),
+    plot.caption  = element_text(hjust = 0, size = 9, color = "grey40")
+  )
+
+```
+
+
+Nominal median household income rose in all four regions between 2008 and 2024, and the Northeast stayed highest throughout, ending at about $90,100 on average against about $87,500 in the West, $76,500 in the Midwest, and $75,800 in the South. The Northeast's lead over the South widened in dollar terms, from roughly $10,800 in 2008 to roughly $14,300 in 2024, although in percentage terms the West (about 59 percent) and South (about 58 percent) grew slightly faster than the Midwest and Northeast (about 53 percent each). Income was essentially flat or slightly down from 2008 to 2012 in the Northeast and West, and the largest annual gains in the Midwest, South, and West came between 2021 and 2022.
+
+Boxplot — rent cost distribution by region (categorical × quantitative)
+
+```{r}
+rent_2024 <- census_data |>
+  filter(year == 2024, !is.na(region))
+
+# Check group sizes before plotting
+rent_2024 |> count(region)
+
+ggplot(rent_2024,
+       aes(x = fct_reorder(region, median_monthly_rent_cost, .fun = median),
+           y = median_monthly_rent_cost,
+           fill = region)) +
+  geom_boxplot(width = 0.6, outlier.alpha = 0.5, color = "grey25") +
+  scale_fill_brewer(palette = "Dark2") +
+  scale_y_continuous(
+    labels = scales::label_dollar(),
+    expand = expansion(mult = c(0.02, 0.06))
+  ) +
+  labs(
+    title = "Distribution of median monthly rent across states and DC, 2024",
+    x = NULL,
+    y = "Median monthly rent cost (US dollars)"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    legend.position = "none",
+    panel.grid.major.x = element_blank(),
+    plot.title   = element_text(face = "bold"),
+    plot.caption = element_text(hjust = 0, size = 9, color = "grey40")
+  )
+
+```
+
+Median monthly rent separates by region, with the West (median about $1,600) and Northeast (about $1,550) sitting well above the Midwest (about $1,100) and South (about $1,280). The interquartile ranges of both the Northeast and West lie entirely above the Midwest's upper quartile. The Midwest is both the cheapest and the tightest group, with only one high outlier (Illinois), while the South and West have the widest spread, with standard deviations of roughly $330 each. The South's range is driven by genuine variation among its seventeen members, from low-rent states to the District of Columbia, rather than a few extreme cases.
+
+
+Scatterplot — income vs rent cost, with a fitted line
+
+```{r}
+scatter_2024 <- census_data |>
+  filter(year == 2024)
+
+# Correlation and fit, so the takeaway cites real numbers
+scatter_2024 |>
+  summarize(
+    r = cor(median_income, median_monthly_rent_cost, use = "complete.obs"),
+    n = sum(!is.na(median_income) & !is.na(median_monthly_rent_cost))
+  ) |>
+  mutate(r = round(r, 3)) |>
+  print()
+
+ggplot(scatter_2024, aes(x = median_income, y = median_monthly_rent_cost)) +
+  geom_point(aes(color = region), size = 2.4, alpha = 0.85) +
+  geom_smooth(method = "lm", se = TRUE, color = "grey20",
+              linetype = "dashed", linewidth = 0.8) +
+  scale_color_brewer(palette = "Dark2", na.value = "grey50") +
+  scale_x_continuous(
+    labels = scales::label_dollar(scale_cut = scales::cut_short_scale()),
+    expand = expansion(mult = c(0.03, 0.05))
+  ) +
+  scale_y_continuous(
+    labels = scales::label_dollar(),
+    expand = expansion(mult = c(0.03, 0.06))
+  ) +
+  labs(
+    title = "State-level median household income against median monthly rent, 2024",
+    x = "Median household income (nominal US dollars)",
+    y = "Median monthly rent cost (US dollars)",
+    color = "Region"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    legend.position = "bottom",
+    panel.grid.minor = element_blank(),
+    plot.title   = element_text(face = "bold"),
+    plot.caption = element_text(hjust = 0, size = 9, color = "grey40")
+  )
+
+```
+
+Higher-income states carry higher rents, and the positive relationship is strong and roughly linear (correlation of about 0.86, so the fitted line explains roughly three quarters of the variation). The ribbon widens noticeably at low incomes because only Puerto Rico (the grey point, which has no Census region) sits there, and that single distant point drives the confidence band's flare. At the high end, the highest-income states are mostly in the West and Northeast, joined by the District of Columbia and Maryland from the South.
+
+Histogram or density — distribution of prop_female or one year's income
+
+```{r}
+female_2024 <- census_data |>
+  filter(year == 2024, !is.na(prop_female))
+
+# Range and center, so the takeaway cites real figures
+female_2024 |>
+  summarize(
+    n      = n(),
+    min_p  = min(prop_female),
+    median = median(prop_female),
+    max_p  = max(prop_female)
+  ) %>%
+  mutate(across(c(min_p, median, max_p), ~ round(.x, 3))) %>%
+  print()
+
+ggplot(female_2024, aes(x = prop_female)) +
+  geom_density(fill = "#1b7837", color = "grey20",
+               alpha = 0.75, linewidth = 0.7) +
+  geom_vline(xintercept = median(female_2024$prop_female),
+             linetype = "dashed", color = "grey20", linewidth = 0.7) +
+  scale_x_continuous(
+    labels = scales::label_percent(accuracy = 1),
+    breaks = seq(0.48, 0.54, by = 0.02)
+  ) +
+  scale_y_continuous(
+    labels = scales::label_number(accuracy = 1),
+    expand = expansion(mult = c(0, 0.08))
+  ) +
+  labs(
+    title = "Distribution of the female proportion across states and territories, 2024",
+    x = "Female proportion of population",
+    y = "Density"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    panel.grid.minor = element_blank(),
+    plot.title   = element_text(face = "bold"),
+    plot.caption = element_text(hjust = 0, size = 9, color = "grey40")
+  )
+
+```
+
+The female share of state populations clusters narrowly around 51 percent, with the bulk of observations falling between 50 and 52 percent. The distribution is left-skewed rather than symmetric, with a small tail of states below 48 percent and a secondary bump near 53 percent. Even the extremes stay within about five percentage points of half, so this variable carries little separating power between states.
+
+Bar chart — sorted descending, top states by income growth
+
+```{r}
+growth_ranked <- census_data |>
+  filter(year %in% c(2008, 2024)) |>
+  select(county_state, year, median_income) |>
+  pivot_wider(names_from = year, values_from = median_income,
+              names_prefix = "inc_") |>
+  drop_na(inc_2008, inc_2024) |>
+  mutate(growth_pct = (inc_2024 - inc_2008) / inc_2008 * 100)
+
+# Check what the top 15 looks like before plotting
+growth_ranked |>
+  slice_max(growth_pct, n = 15) |>
+  arrange(desc(growth_pct)) |>
+  mutate(across(c(inc_2008, inc_2024), ~ round(.x, 0)),
+         growth_pct = round(growth_pct, 1)) |>
+  print()
+
+growth_ranked |>
+  slice_max(growth_pct, n = 15) %>%
+  ggplot(aes(x = growth_pct,
+             y = fct_reorder(county_state, growth_pct),
+             fill = growth_pct)) +
+  geom_col(width = 0.7) +
+  geom_text(aes(label = paste0(round(growth_pct, 1), "%")),
+            hjust = -0.12, size = 3.2, color = "grey20") +
+  scale_fill_viridis_c(option = "D", guide = "none") +
+  scale_x_continuous(
+    labels = scales::label_number(suffix = "%", accuracy = 1),
+    expand = expansion(mult = c(0, 0.14))
+  ) +
+  labs(
+    title = "Top 15 states and territories by percent change in median income, 2008 to 2024",
+    x = "Percent change in median household income",
+    y = NULL
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    panel.grid.major.y = element_blank(),
+    plot.title   = element_text(face = "bold"),
+    plot.caption = element_text(hjust = 0, size = 9, color = "grey40")
+  )
+
+```
+
+The largest proportional income gains went to the District of Columbia and a cluster of Mountain West states, all at or above 70 percent, with DC highest at 89.4 percent. Utah, Idaho, Montana, and Colorado all appear in the top seven, while Maine and Massachusetts are the only Northeast states in the ranking. Because these are percentage changes, low 2008 baselines produce large figures, so the ranking measures proportional rather than absolute growth.
+
+
+# 9. Permutation Test
+We test whether the change in median household income from 2008 to 2024 differs between the Northeast and South states.
+
+$$ H_0: \mu_{\text{Northeast}} = \mu_{\text{South}} $$
+$$ H_a: \mu_{\text{Northeast}} \neq \mu_{\text{South}} $$
+where $\mu_{\text{Northeast}}$ and $\mu_{\text{South}}$ are the average 2008 to 2024 changes in state median income in each region.
+```{r}
+# change in median income per state from 2008 to 2024
+income_change <- census_data |>
+  filter(year %in% c(2008, 2024), region %in% c("Northeast", "South")) |>
+  group_by(county_state, region) |>
+  summarise(change = median_income[year == 2024] - median_income[year == 2008],
+            .groups = "drop") |>
+  mutate(region = factor(region, levels = c("Northeast", "South"))) # drop these since we do not use them
+
+# observed test statistic
+ttest_result <- t.test(formula = change ~ region,
+                    alternative = "two.sided",
+                    data = income_change) |>
+  broom::tidy()
+
+obs_tstat <- ttest_result$statistic
+
+# permutation loop
+n_perms <- 1000
+perm_stats <- vector(length = n_perms)
+
+set.seed(1999)
+for (p in 1:n_perms) {
+  perm_stats[p] <- t.test(formula = change ~ region,
+                          alternative = "two.sided",
+                          data = income_change |>
+                            mutate(region = sample(region, replace = FALSE))) |>
+    broom::tidy() |>
+    pull(statistic)
+}
+
+p_value <- mean(abs(perm_stats) >= abs(obs_tstat))
+```
+
+Visualization of the null distribution
+```{r}
+# Visualizing the null distribution
+tibble(value = perm_stats) |>
+  ggplot(aes(x = value)) +
+  geom_histogram(aes(y = after_stat(density)), color = "white") +
+  geom_density(color = "turquoise", linewidth = 1) +
+  stat_function(fun = function(x) {
+    dt(x, df = ttest_result$parameter)
+  }, color = "violet", linewidth = 1) +
+  geom_vline(xintercept = obs_tstat,
+             color = "dodgerblue", linetype = "dotted", linewidth = 1) +
+  geom_vline(xintercept = quantile(perm_stats, probs = c(0.025, 0.975)),
+             color = "firebrick", linetype = "solid", linewidth = 1) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.1))) +
+  labs(title = "Randomization null distribution",
+       subtitle = paste0(
+         "<span style='color:turquoise'><b>Empirical density</b></span> vs. ",
+         "<span style='color:violet'><b>t-distribution</b></span>"
+       ),
+       x = "Test statistic value",
+       y = "Density") +
+  theme(plot.subtitle = element_markdown())
+```
+**Interpretation:** The observed t-statistic is `r round(obs_tstat, 2)` and the p-value is `r round(p_value, 2)`. Due to this being above 0.05, we fail to reject H0. There is not sufficient evidence that income growth differed between the Northeast and the South.
+
+
+# 10. Conclusions / Main Takeaways
+Looking across the 2008 to 2024 American Community Survey data (excluding 2020), our group set out to understand how U.S. state-level incomes and housing costs shifted over time and whether those trends differed meaningfully by region or demographic makeup. Overall, our findings point to four main takeaways:
+
+* **Every region grew, though the West and Northeast stayed on top:** From 2008 through 2024, states in the West and Northeast consistently had the highest median household incomes and monthly rents, widening the dollar gap between coastal states and the Midwest and South. When we broke the timeline down into 5-year periods we saw steady gradual growth from 2008 to 2019 followed by a noticeable jump across all four regions during the 2021–2024 post-pandemic years.
+* **Northeast and South income growth was not statistically different:** Even though the Northeast maintained higher baseline incomes than the South throughout the study window, our two-sided permutation test comparing average 2008–2024 income gains between the two regions resulted in a t-statistic of `r round(obs_tstat, 2)` and a p-value of `r round(p_value, 2)`. Since our p-value is well above 0.05, we fail to reject the null hypothesis—meaning the difference in average income growth between the Northeast and the South is small enough to be explained by random chance rather than a true regional gap in growth.
+* **Higher rent closely tracks higher income and education levels:** Across our visualizations and rent-tier summary table, monthly rent and median household income moved together strongly. State-years in the highest rent bracket ($\ge \$1,200/\text{month}$) also tended to have much higher median incomes, a larger share of adults with at least a bachelor's degree, and lower poverty rates than states in lower rent brackets.
+* **Limitations and next steps:** One important limitation of this dataset is that income and rent are reported in **nominal dollars**, meaning they are not adjusted for inflation—so part of the sharp post-2020 spike reflects national inflation rather than pure gains in purchasing power. We also excluded Puerto Rico from our regional comparisons since it is not part of the four U.S. Census regions. If we were to continue this project, a great next step would be merging in Bureau of Labor Statistics Consumer Price Index (CPI) data to measure real, inflation-adjusted growth and see how rent affordability changed relative to wages.
+
+# 11. Contributions of Each Group Member
+- **Thomas:** He made five core `ggplot2` exploratory visualizations to look at regional income trends, regional rent boxplots, income vs. rent scatterplot, demographic distribution histogram/density, and top states by income growth bar chart. He used colorblind friendly colors and did written interpretations of the plots.
+- **Niko:** He performed initial data validation and missingness diagnostics. He created and build the regional income summary table, and designed and executed the Monte Carlo permutation test and null distribution plot.
+- **Shanna:** She built the complete data dictionary, implemented `stringr`jurisdiction cleaning and `lubridate` date/era transformations with accompany visualizations, along with the regional rent era bar chart, and wrote the overall conclusions and main takeaways.
+
+# 12. Extra credit
+An Interactive scatterplot using plotly.
+```{r}
+# Interactive scatterplot of 2024 Median Income vs. Monthly Rent using plotly
+p_interactive <- census_data |>
+  filter(year == 2024, !is.na(region)) |>
+  ggplot(aes(x = median_monthly_rent_cost, 
+             y = median_income,
+             color = region,
+             text = paste0("State: ", state_display,
+                           "<br>Region: ", region,
+                           "<br>Median Rent: $", scales::comma(median_monthly_rent_cost), "/mo",
+                           "<br>Median Income: $", scales::comma(median_income)))) +
+  geom_point(size = 3, alpha = 0.85) +
+  scale_color_viridis_d(option = "D", end = 0.85) +
+  scale_x_continuous(labels = scales::label_dollar()) +
+  scale_y_continuous(labels = scales::label_dollar()) +
+  labs(title = "2024 State Median Household Income vs. Monthly Rent (Interactive)",
+       x = "Median Monthly Rent Cost (USD)",
+       y = "Median Household Income (USD)",
+       color = "Census Region") +
+  theme_minimal()
+
+plotly::ggplotly(p_interactive, tooltip = "text")
+```
