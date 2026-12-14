@@ -10,7 +10,9 @@ format:
     embed-resources: true
 execute:
   error: false
-  echo: true
+  echo: false
+  message: false
+  warning: false
 ---
 
 ```{r}
@@ -27,7 +29,6 @@ library(ggtext)
 library(broom)
 ```
 
-# Import census state data from 2008-2024
 ```{r}
 census_data <- read.csv("census_data_state_2008-2024.csv")
 ```
@@ -275,7 +276,7 @@ census_data |>
 Converting `year` into proper date objects reveals a sharp acceleration in housing costs during the 2021-2024 time period across every U.S. region. While rent climbed gradually across the first three eras, post-pandemic monthly rent jumped by roughly $250 to $350 per month on average compared to 2015-2019, led by the West and Northeast.
 
 # 7. Tables of Summary Statistics
-We show summary statistics for the median income for each census region and year.
+We show summary statistics for the median income for each census region and year. Below is an example of the Northeast region between 2008-2023.
 ```{r}
 income_stats <- census_data |>
   filter(!is.na(region)) |>
@@ -287,6 +288,7 @@ income_stats <- census_data |>
             .groups = "drop")
             
 income_stats |>
+  head(15) |> 
   gt(groupname_col = "region") |>
   tab_header(title = "Median income summary by census region and year") |>
   gt_theme_nytimes()
@@ -338,7 +340,7 @@ ggplot(income_by_region, aes(x = year, y = mean_income, color = region)) +
 ```
 
 
-Nominal median household income rose in all four regions between 2008 and 2024, and the Northeast stayed highest throughout, ending at about $90,100 on average against about $87,500 in the West, $76,500 in the Midwest, and $75,800 in the South. The Northeast's lead over the South widened in dollar terms, from roughly $10,800 in 2008 to roughly $14,300 in 2024, although in percentage terms the West (about 59 percent) and South (about 58 percent) grew slightly faster than the Midwest and Northeast (about 53 percent each). Income was essentially flat or slightly down from 2008 to 2012 in the Northeast and West, and the largest annual gains in the Midwest, South, and West came between 2021 and 2022.
+Income went up in every region from 2008 to 2024, and the Northeast sat on top the whole time. It averaged about $90,100 at the end, compared to about $87,500 in the West, $76,500 in the Midwest and $75,800 in the South. The Northeast's dollar lead over the South grew from about $10,800 in 2008 to about $14,300 in 2024, even though the West and South actually grew faster in percentage terms, around 59 and 58 percent versus about 53 percent for the Northeast and Midwest. Most regions were basically flat from 2008 to 2012, and the biggest single-year jumps came between 2021 and 2022.
 
 Boxplot — rent cost distribution by region (categorical × quantitative)
 
@@ -360,7 +362,7 @@ ggplot(rent_2024,
     expand = expansion(mult = c(0.02, 0.06))
   ) +
   labs(
-    title = "Distribution of median monthly rent across states and DC, 2024",
+    title = "Distribution of median monthly rent across Region",
     x = NULL,
     y = "Median monthly rent cost (US dollars)"
   ) +
@@ -374,8 +376,7 @@ ggplot(rent_2024,
 
 ```
 
-Median monthly rent separates by region, with the West (median about $1,600) and Northeast (about $1,550) sitting well above the Midwest (about $1,100) and South (about $1,280). The interquartile ranges of both the Northeast and West lie entirely above the Midwest's upper quartile. The Midwest is both the cheapest and the tightest group, with only one high outlier (Illinois), while the South and West have the widest spread, with standard deviations of roughly $330 each. The South's range is driven by genuine variation among its seventeen members, from low-rent states to the District of Columbia, rather than a few extreme cases.
-
+Rent splits pretty cleanly by region. The West had the highest median at about $1,600 and the Northeast was right behind at about $1,550, while the Midwest sat way lower at about $1,100 and the South at about $1,280. The whole middle half of the Northeast and West distributions sits above the Midwest's upper quartile, so that gap isn't just a couple of expensive states. The Midwest was the cheapest and also the tightest, with only one high outlier from Illinois. The South and West had the widest spread, each with a standard deviation around $330, and the South's spread comes from real variation across its seventeen members, from cheap states up to DC, not from a few extreme cases.
 
 Scatterplot — income vs rent cost, with a fitted line
 
@@ -406,7 +407,7 @@ ggplot(scatter_2024, aes(x = median_income, y = median_monthly_rent_cost)) +
     expand = expansion(mult = c(0.03, 0.06))
   ) +
   labs(
-    title = "State-level median household income against median monthly rent, 2024",
+    title = "State-level median household income against median monthly rent, by Region",
     x = "Median household income (nominal US dollars)",
     y = "Median monthly rent cost (US dollars)",
     color = "Region"
@@ -454,7 +455,7 @@ ggplot(female_2024, aes(x = prop_female)) +
     expand = expansion(mult = c(0, 0.08))
   ) +
   labs(
-    title = "Distribution of the female proportion across states and territories, 2024",
+    title = "Distribution of the female proportion across Regions",
     x = "Female proportion of population",
     y = "Density"
   ) +
@@ -467,8 +468,7 @@ ggplot(female_2024, aes(x = prop_female)) +
 
 ```
 
-The female share of state populations clusters narrowly around 51 percent, with the bulk of observations falling between 50 and 52 percent. The distribution is left-skewed rather than symmetric, with a small tail of states below 48 percent and a secondary bump near 53 percent. Even the extremes stay within about five percentage points of half, so this variable carries little separating power between states.
-
+The female share of state populations is tightly clustered around 51 percent, with most observations between 50 and 52 percent. The shape is more left-skewed than symmetric, with a small tail of states under 48 percent and a little second bump near 53 percent. Even the extremes stay within about five points of half, so this variable doesn't do much to tell states apart.
 Bar chart — sorted descending, top states by income growth
 
 ```{r}
@@ -515,7 +515,7 @@ growth_ranked |>
 
 ```
 
-The largest proportional income gains went to the District of Columbia and a cluster of Mountain West states, all at or above 70 percent, with DC highest at 89.4 percent. Utah, Idaho, Montana, and Colorado all appear in the top seven, while Maine and Massachusetts are the only Northeast states in the ranking. Because these are percentage changes, low 2008 baselines produce large figures, so the ranking measures proportional rather than absolute growth.
+DC and a bunch of Mountain West states took the biggest proportional gains, all at 70 percent or more, with DC highest at 89.4 percent. Utah, Idaho, Montana and Colorado all landed in the top seven, and Maine and Massachusetts were the only Northeast states to make the list. Since these are percentage changes, states that started low in 2008 can post big numbers, so this is measuring proportional growth rather than absolute dollars.
 
 
 # 9. Permutation Test
@@ -596,7 +596,7 @@ Looking across the 2008 to 2024 American Community Survey data (excluding 2020),
 # 11. Contributions of Each Group Member
 - **Thomas:** He made five core `ggplot2` exploratory visualizations to look at regional income trends, regional rent boxplots, income vs. rent scatterplot, demographic distribution histogram/density, and top states by income growth bar chart. He used colorblind friendly colors and did written interpretations of the plots.
 - **Niko:** He performed initial data validation and missingness diagnostics. He created and build the regional income summary table, and designed and executed the Monte Carlo permutation test and null distribution plot.
-- **Shanna:** She built the complete data dictionary, implemented `stringr`jurisdiction cleaning and `lubridate` date/era transformations with accompany visualizations, along with the regional rent era bar chart, and wrote the overall conclusions and main takeaways.
+- **Shanna:** She built the complete data dictionary, implemented `stringr` jurisdiction cleaning and `lubridate` date/era transformations with accompany visualizations, along with the regional rent era bar chart, and wrote the overall conclusions and main takeaways.
 
 # 12. Extra credit
 An Interactive scatterplot using plotly.
